@@ -1,0 +1,6 @@
+projects/*/build/
+node_modules/
+reelkit/node_modules/
+reelkit/package*.json
+__pycache__/
+*.pyc
