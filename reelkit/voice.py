@@ -170,11 +170,13 @@ def tts_kokoro(texts, voice, speed, lang):
 
 
 def _match(a_text, audio, wmodel):
-    """Fraction of script words the recognizer hears in this clip (0..1)."""
+    """How closely the recognizer's transcript matches the script line (0..1).
+    Character-level, so a name spelled differently by whisper ("Karthikeya") only costs
+    a few letters instead of a whole word; dropped or invented words still score low."""
     segs, _ = wmodel.transcribe(resample16(audio), language="en", beam_size=5)
-    hyp = [norm(w) for s in segs for w in s.text.split()]
-    ref = [norm(w) for w in a_text.split()]
-    return difflib.SequenceMatcher(a=ref, b=[h for h in hyp if h]).ratio()
+    hyp = "".join(norm(w) for s in segs for w in s.text.split())
+    ref = "".join(norm(w) for w in a_text.split())
+    return difflib.SequenceMatcher(a=ref, b=hyp, autojunk=False).ratio()
 
 
 def tts_chatterbox(texts, vcfg, cache, gate_texts):
