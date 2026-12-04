@@ -83,6 +83,18 @@ try {
     spawnSync('ffmpeg', ['-y', '-v', 'error', '-pattern_type', 'glob', '-i', path.join(dir, '*.jpg'), '-vf', `scale=270:-1,tile=${cols}x${rows}:padding=6:color=0x111111`, '-frames:v', '1', path.join(build, 'contact.jpg')]);
     console.log(`stills -> ${dir}\ncontact sheet -> ${path.join(build, 'contact.jpg')}`);
     if (errs.length) console.log('console:\n' + [...new Set(errs)].join('\n'));
+  } else if (flag('remux', false)) {
+    // audio-only change (mastering, music, sfx): keep the rendered picture, rebuild the sound
+    const video = path.join(build, `${slug}.mp4`), mix = path.join(build, 'mix.wav'), tmp = path.join(build, `${slug}.remux.mp4`);
+    await access(video).catch(() => { throw new Error(`no ${video} yet — run a full render first`); });
+    const aArgs = [path.join(ROOT, 'reelkit', 'audio.py'), projAbs];
+    if (flag('no-bed', false)) aArgs.push('--no-bed');
+    if (flag('no-sfx', false)) aArgs.push('--no-sfx');
+    if (spawnSync('python3', aArgs, { stdio: 'inherit' }).status) throw new Error('audio mix failed');
+    const r = spawnSync('ffmpeg', ['-y', '-v', 'error', '-i', video, '-i', mix, '-map', '0:v', '-map', '1:a', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', '-shortest', '-movflags', '+faststart', tmp], { stdio: 'inherit' });
+    if (r.status) throw new Error('remux failed');
+    await rm(video); await (await import('node:fs/promises')).rename(tmp, video);
+    console.log(`video (new audio) -> ${video}`);
   } else {
     const t0 = +flag('from', 0), t1 = Math.min(+flag('to', tl.duration), tl.duration);
     const f0 = Math.round(t0 * fps), f1 = Math.round(t1 * fps), N = f1 - f0;
@@ -106,18 +118,13 @@ try {
     }));
     clearInterval(tick); process.stdout.write(`\r  frames ${N}/${N} in ${((Date.now() - start) / 1000).toFixed(0)}s            \n`);
 
-    // audio: voice (+ optional music bed, ducked under the voice)
-    const voice = path.join(build, 'voice.wav'), mix = path.join(build, 'mix.wav');
-    const music = (await readdir(projAbs)).find(f => /^music\.(mp3|wav|m4a|ogg|flac)$/i.test(f));
-    const atrim = `atrim=${t0}:${t1},asetpts=PTS-STARTPTS`;
-    if (music) {
-      const mvol = flag('music-vol', '0.16');
-      spawnSync('ffmpeg', ['-y', '-v', 'error', '-i', voice, '-stream_loop', '-1', '-i', path.join(projAbs, music), '-filter_complex',
-        `[0:a]aresample=48000,${atrim},asplit=2[v][sc];[1:a]aresample=48000,volume=${mvol},atrim=0:${t1 - t0},afade=t=out:st=${Math.max(0, t1 - t0 - 1.5)}:d=1.5[m];[m][sc]sidechaincompress=threshold=0.04:ratio=6:attack=20:release=400[md];[v][md]amix=inputs=2:normalize=0,alimiter=limit=0.95[a]`,
-        '-map', '[a]', '-ac', '2', mix], { stdio: 'inherit' });
-    } else {
-      spawnSync('ffmpeg', ['-y', '-v', 'error', '-i', voice, '-af', `aresample=48000,${atrim}`, '-ac', '2', mix], { stdio: 'inherit' });
-    }
+    // audio: mastered voice + music bed (generated or music.*) + paper SFX, -14 LUFS (reelkit/audio.py)
+    const mix = path.join(build, 'mix.wav');
+    const aArgs = [path.join(ROOT, 'reelkit', 'audio.py'), projAbs, '--from', String(t0), '--to', String(t1)];
+    if (flag('no-bed', false)) aArgs.push('--no-bed');
+    if (flag('no-sfx', false)) aArgs.push('--no-sfx');
+    const ar = spawnSync('python3', aArgs, { stdio: 'inherit' });
+    if (ar.status) throw new Error('audio mix failed');
     const list = path.join(segDir, 'list.txt');
     await writeFile(list, segs.filter(Boolean).map(s => `file '${s}'`).join('\n'));
     const outName = flag('out', null) || (draft ? `${slug}_draft.mp4` : (t0 || t1 < tl.duration ? `${slug}_${t0}-${t1}.mp4` : `${slug}.mp4`));

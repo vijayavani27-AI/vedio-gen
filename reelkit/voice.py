@@ -151,7 +151,7 @@ def caption_phrases(idx, words, max_chars):
     return out[::-1]
 
 
-def synthesize(chunks, words, voice, speed, lang, gap, lead, tail, pron):
+def tts_kokoro(texts, voice, speed, lang):
     from kokoro_onnx import Kokoro
     kk = Kokoro(str(MODELS / "kokoro-v1.0.onnx"), str(MODELS / "voices-v1.0.bin"))
     if "+" in voice or "*" in voice:  # blend: "am_michael*0.6+bm_george*0.4"
@@ -160,15 +160,102 @@ def synthesize(chunks, words, voice, speed, lang, gap, lead, tail, pron):
             name, _, wt = part.partition("*"); wt = float(wt or 1)
             v = kk.get_voice_style(name.strip()) * wt
             style = v if style is None else style + v
-        voice_arg = style
-    else:
-        voice_arg = voice
-    pieces, t = [np.zeros(int(lead * SR), np.float32)], lead
-    for ch in chunks:
-        raw = " ".join(words[i]["w"] for i in ch["idx"])
-        audio, sr = kk.create(apply_pron(raw, pron), voice=voice_arg, speed=speed, lang=lang)
+        voice = style
+    out = []
+    for tx in texts:
+        audio, sr = kk.create(tx, voice=voice, speed=speed, lang=lang)
         assert sr == SR
-        audio = trim(np.asarray(audio, np.float32))
+        out.append(np.asarray(audio, np.float32))
+    return out
+
+
+def _match(a_text, audio, wmodel):
+    """Fraction of script words the recognizer hears in this clip (0..1)."""
+    segs, _ = wmodel.transcribe(resample16(audio), language="en", beam_size=5)
+    hyp = [norm(w) for s in segs for w in s.text.split()]
+    ref = [norm(w) for w in a_text.split()]
+    return difflib.SequenceMatcher(a=ref, b=[h for h in hyp if h]).ratio()
+
+
+def tts_chatterbox(texts, vcfg, cache, gate_texts):
+    """Expressive local TTS (Chatterbox, MIT). Runs in its own venv; lines are cached by
+    content hash, and each line is checked with whisper and re-rolled if it drifts."""
+    import hashlib, subprocess
+    py = os.environ.get("REELKIT_CBX_PY", str(MODELS / "cbx" / "bin" / "python"))
+    if not Path(py).exists():
+        sys.exit(f"Chatterbox venv not found at {py} — run: bash reelkit/setup.sh --chatterbox")
+    cache.mkdir(parents=True, exist_ok=True)
+    params = {k: vcfg[k] for k in ("exaggeration", "cfg_weight", "audio_prompt") if k in vcfg}
+    params.setdefault("exaggeration", 0.55); params.setdefault("cfg_weight", 0.3)
+    if params.get("audio_prompt"):
+        params["audio_prompt"] = str(Path(params["audio_prompt"]).resolve())
+    seeds = [1] * len(texts)
+    def path_for(i):
+        h = hashlib.sha1(json.dumps([texts[i], params, seeds[i]], sort_keys=True).encode()).hexdigest()[:16]
+        return cache / f"cbx_{h}.wav"
+    wmodel = None
+    for attempt in range(3):
+        jobs = [{"text": texts[i], "out": str(path_for(i)), "seed": seeds[i]} for i in range(len(texts))]
+        jf = cache / "jobs.json"
+        jf.write_text(json.dumps({"jobs": jobs, **params}))
+        env = {**os.environ, "TQDM_DISABLE": "1", "PYTHONWARNINGS": "ignore", "TRANSFORMERS_VERBOSITY": "error",
+               "HF_HUB_DISABLE_PROGRESS_BARS": "1"}
+        r = subprocess.run([py, str(Path(__file__).with_name("tts_chatterbox.py")), str(jf)], env=env)
+        if r.returncode:
+            sys.exit("chatterbox failed")
+        if vcfg.get("gate", True) is False:
+            break
+        if wmodel is None:
+            from faster_whisper import WhisperModel
+            wmodel = WhisperModel("base.en", device="cpu", compute_type="int8")
+        bad = []
+        for i in range(len(texts)):
+            ok_file = Path(str(path_for(i)) + ".ok")
+            if ok_file.exists():
+                continue
+            a, sr = sf.read(path_for(i), dtype="float32")
+            score = _match(gate_texts[i], a, wmodel)
+            if score >= 0.85 or attempt == 2:
+                ok_file.write_text(f"{score:.3f}")
+                if score < 0.85:
+                    print(f"  ! kept low-match line ({score:.0%}): {gate_texts[i]}")
+            else:
+                print(f"  re-rolling ({score:.0%} match): {gate_texts[i]}")
+                path_for(i).unlink(); seeds[i] += 1; bad.append(i)
+        if not bad:
+            break
+    out = []
+    for i in range(len(texts)):
+        a, sr = sf.read(path_for(i), dtype="float32")
+        if a.ndim > 1: a = a.mean(axis=1)
+        if sr != SR:
+            a = np.interp(np.linspace(0, len(a) - 1, int(len(a) * SR / sr)), np.arange(len(a)), a).astype(np.float32)
+        out.append(a)
+    return out
+
+
+def tempo(x, factor):
+    """Pitch-preserving speed change via ffmpeg atempo (factor > 1 = faster)."""
+    if abs(factor - 1) < 1e-3:
+        return x
+    import subprocess
+    r = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-",
+                        "-af", f"atempo={factor}", "-f", "f32le", "-"], input=x.astype(np.float32).tobytes(),
+                       capture_output=True, check=True)
+    return np.frombuffer(r.stdout, np.float32).copy()
+
+
+def synthesize(chunks, words, vcfg, voice, speed, lang, gap, lead, tail, pron, build):
+    raws = [" ".join(words[i]["w"] for i in ch["idx"]) for ch in chunks]
+    says = [apply_pron(r, pron) for r in raws]
+    engine = vcfg.get("engine", "kokoro")
+    if engine == "chatterbox":
+        clips = [tempo(c, speed) for c in tts_chatterbox(says, vcfg, build / "tts_cache", raws)]
+    else:
+        clips = tts_kokoro(says, voice, speed, lang)
+    pieces, t = [np.zeros(int(lead * SR), np.float32)], lead
+    for ch, raw, audio in zip(chunks, raws, clips):
+        audio = trim(audio)
         ch.update(start=t, end=t + len(audio) / SR, text=raw, audio=audio)
         pieces.append(audio); t = ch["end"]
         pad = gap + ch["pause"]
@@ -218,7 +305,9 @@ def main():
         t = len(voice_wav) / SR
         voice = "recording"
     else:
-        voice_wav, t = synthesize(chunks, words, voice, speed, lang, gap, lead, tail, pron)
+        voice_wav, t = synthesize(chunks, words, vcfg, voice, speed, lang, gap, lead, tail, pron, build)
+        if vcfg.get("engine") == "chatterbox":
+            voice = "chatterbox" + (":" + Path(vcfg["audio_prompt"]).name if vcfg.get("audio_prompt") else "")
     peak = np.abs(voice_wav).max() or 1
     voice_wav = voice_wav / peak * 0.89  # -1 dBFS peak
     out_wav = build / ("voice_preview.wav" if args.preview else "voice.wav")

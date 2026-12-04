@@ -16,7 +16,8 @@ The format (reverse-engineered from the reference reels):
   name people, numbers and ideas. A cut roughly every 3 s, slow push-in on every shot.
 * **Frame**: 1080x1920. Scene on top (1080x1400), cream caption band below with a centred
   IBM Plex Mono karaoke caption (spoken words ink, upcoming words grey), 3–6 words at a time.
-* **Sound**: one calm, conversational narrator voice; optional low music bed, ducked.
+* **Sound**: one warm, conversational narrator voice (expressive, not flat), a quiet drone or
+  pad bed ducked under it, soft paper rustles on cuts, mastered to −14 LUFS.
 
 Everything lives in this repo:
 
@@ -26,6 +27,8 @@ reelkit/render.mjs        timeline + scenes.js -> build/<slug>.mp4 (+ --stills Q
 reelkit/player/paper.js   the paper-cutout drawing kit (figures, mountains, tags, …)
 reelkit/player/index.html the frame: scene + caption band + paper grain
 projects/<slug>/          script.json, scenes.js, optional music.mp3, build/
+reelkit/audio.py          voice mastering + music bed + SFX -> -14 LUFS mix
+reelkit/tts_chatterbox.py expressive TTS worker (own venv)
 projects/ganesha-rule/    complete worked example — read it before writing a new one
 ```
 
@@ -46,10 +49,13 @@ Track these steps with the task tools; the user may stop you after any of them.
    `projects/<slug>/script.json` (beats with text + scene names). Show the narration to the
    user as plain prose before going further unless they asked for a hands-off run.
 
-3. **Voice** — follow the `reel-voice` skill:
-   `python3 reelkit/voice.py projects/<slug>` (≈1 min). Check the printed sentence list for
+3. **Voice** — follow the `reel-voice` skill. Default to the expressive local engine
+   (`"engine": "chatterbox"`, ≈9 min, run in the background) when it is installed, else
+   Kokoro (≈1 min). Offer premium voices (Higgsfield ElevenLabs/Seed, a few credits) or the
+   user's own recording when they care most about the voice; never spend credits unasked.
+   `python3 reelkit/voice.py projects/<slug>`. Check the printed sentence list for
    mispronounced names and add them to `pronounce`. Aim for 85–100 s; adjust `speed`
-   (0.95–1.12) rather than rewriting if it is a few seconds off.
+   rather than rewriting if it is a few seconds off.
 
 4. **Design + animate the scenes** — follow the `reel-scenes` skill. Write
    `projects/<slug>/scenes.js`, one function per scene name used in script.json.
@@ -62,11 +68,14 @@ Track these steps with the task tools; the user may stop you after any of them.
 
 6. **Render** — `node reelkit/render.mjs projects/<slug>` (≈4 min for 100 s on 4 cores; run
    it in the background). `--draft` renders half-res fast; `--from/--to` renders a slice.
-   If `projects/<slug>/music.mp3` (or .wav/.m4a) exists it is looped, ducked under the
-   voice and faded out; `--music-vol 0.16` sets its level.
+   Sound is built by `reelkit/audio.py` automatically: mastered voice, a generated music bed
+   (tanpura drone for Indian stories, soft pad otherwise; or `music.mp3` in the project
+   folder), paper-rustle SFX on cuts, loudness-normalised to −14 LUFS. Audio-only tweaks
+   (music level, bed type, SFX) → `--remux` rebuilds the sound in seconds without
+   re-rendering frames.
 
 7. **Deliver** — verify with `ffprobe` (1080x1920, 30 fps, audio present, duration ≈
-   timeline), pull 3–4 frames to eyeball, then send `build/<slug>.mp4` to the user
+   timeline) and loudness (≈ −14 LUFS integrated, peak ≤ −1 dBTP), pull 3–4 frames to eyeball, then send `build/<slug>.mp4` to the user
    (SendUserFile when available). Also mention `build/captions.srt` and offer a caption +
    hashtags for the post. Don't commit `build/` (it is git-ignored).
 
