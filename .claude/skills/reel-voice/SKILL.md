@@ -27,7 +27,10 @@ render), except pure mix changes (music level, SFX, mastering), which only need 
 
 Measure, don't guess: you can't listen, so compare candidates by (1) whisper word match
 (intelligibility) and (2) p10–p90 pitch range in semitones (expressiveness). The quality
-gate in voice.py already re-rolls Chatterbox lines whose transcript drifts from the script.
+gate in voice.py re-rolls Chatterbox lines whose transcript drifts from the script
+(character-level match < 85%, up to 3 takes); "kept low-match line" warnings are usually
+just name spellings ("Karthikaya") — transcribe the line to confirm before worrying.
+After any voice run, transcribe the whole voice.wav and expect ≥ 95% word match.
 
 ### Kokoro
 `"voice": {"voice": "am_michael", "speed": 1.07, "gap": 0.26}`. Voices: `am_michael`
@@ -46,6 +49,11 @@ Install once: `bash reelkit/setup.sh --chatterbox` (own venv in `~/.cache/reelki
 * `"audio_prompt": "voices/narrator.wav"` clones a timbre from a 10–20 s clean clip. Only
   use the user's own voice or a synthetic clip, **never a real person's voice without their
   consent** (don't clone the creators of reference videos).
+* Very short sentences ("Twice.") get garbled, so sentences under `min_words` (default 5)
+  are synthesized together with the next one; the model then times "Once. Twice. Three
+  times." itself, which also sounds more natural.
+* `speed` is applied after the cache, so re-pacing is instant; changing text, exaggeration
+  or cfg_weight regenerates only the affected lines.
 * Lines are cached in `build/tts_cache/` by text+settings, so editing one beat only
   regenerates that sentence. Outputs carry Resemble's inaudible Perth watermark.
 

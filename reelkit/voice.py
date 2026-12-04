@@ -46,15 +46,18 @@ def apply_pron(text, pron):
     return text
 
 
-def build_chunks(words, beats):
-    """Split the flat word list into TTS chunks at sentence ends or beats with pause_after."""
+def build_chunks(words, beats, min_words=1):
+    """Split the flat word list into TTS chunks at sentence ends or beats with pause_after.
+    Sentences shorter than min_words are kept together with the next one (expressive
+    models garble one-word inputs like "Twice."), unless a pause/break is requested."""
     chunks, cur = [], []
     for i, wd in enumerate(words):
         cur.append(i)
         last_in_beat = i + 1 == len(words) or words[i + 1]["beat"] != wd["beat"]
         pause = float(beats[wd["beat"]].get("pause_after", 0)) if last_in_beat else 0.0
-        if re.search(r"[.?!…।॥][\"'”’)]*$", wd["w"]) or pause or i + 1 == len(words) \
-                or (last_in_beat and beats[wd["beat"]].get("break")):
+        hard = pause or i + 1 == len(words) or (last_in_beat and beats[wd["beat"]].get("break"))
+        sentence_end = re.search(r"[.?!…।॥][\"'”’)]*$", wd["w"])
+        if hard or (sentence_end and len(cur) >= min_words):
             chunks.append({"idx": cur, "pause": pause}); cur = []
     return chunks
 
@@ -292,7 +295,7 @@ def main():
     for bi, b in enumerate(beats):
         for w in b["text"].split():
             words.append({"w": w, "beat": bi})
-    chunks = build_chunks(words, beats)
+    chunks = build_chunks(words, beats, int(vcfg.get("min_words", 5 if vcfg.get("engine") == "chatterbox" else 1)))
     if args.preview:
         chunks = chunks[:3]
 

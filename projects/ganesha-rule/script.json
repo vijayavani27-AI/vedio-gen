@@ -1,6 +1,6 @@
 {
   "title": "The Ganesha Rule",
-  "voice": {"engine": "chatterbox", "exaggeration": 0.55, "cfg_weight": 0.3, "speed": 0.94, "gap": 0.3},
+  "voice": {"engine": "chatterbox", "exaggeration": 0.55, "cfg_weight": 0.3, "speed": 0.9, "gap": 0.3},
   "music": {"bed": "tanpura", "key": "C#", "level": -27, "sfx": true},
   "pronounce": {
     "Kartikeya": "Kaarthikayya",
