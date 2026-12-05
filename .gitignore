@@ -4,3 +4,7 @@ reelkit/node_modules/
 reelkit/package*.json
 __pycache__/
 *.pyc
+dist/
+analysis/
+projects/footage-demo/clips/
+projects/footage-demo/images/

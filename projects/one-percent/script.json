@@ -1,0 +1,26 @@
+{
+  "title": "The 1% Rule",
+  "format": "kinetic",
+  "style": {
+    "layout": "full", "captions": "pop", "transition": "push", "transitionDur": 0.28, "camera": {"from": 1.0, "to": 1.035},
+    "pop": {"y": 1330, "size": 96, "accent": "#FFD23F"},
+    "display": {"thirty-seven": "37", "sixty-five": "65"}
+  },
+  "voice": {"engine": "chatterbox", "exaggeration": 0.6, "cfg_weight": 0.3, "speed": 0.98, "gap": 0.22},
+  "music": {"bed": "pad", "key": "A", "level": -25, "sfx": false},
+  "beats": [
+    {"id": "b01", "scene": "hook1", "text": "Get one percent better every day,"},
+    {"id": "b02", "scene": "hook2", "text": "and a year from now, you're not one percent better."},
+    {"id": "b03", "scene": "slam37", "text": "You're thirty-seven times better.", "pause_after": 0.2},
+    {"id": "b04", "scene": "growth", "text": "Here's the math."},
+    {"id": "b05", "scene": "growth", "cont": true, "text": "One point zero one, multiplied by itself every day for a year, is about thirty-seven point eight."},
+    {"id": "b06", "scene": "decay", "text": "But slip one percent a day, and the same math leaves you with zero point zero three."},
+    {"id": "b07", "scene": "versus", "text": "Same tiny step. Opposite direction.", "pause_after": 0.2},
+    {"id": "b08", "scene": "day1", "text": "Nobody notices day one."},
+    {"id": "b09", "scene": "day365", "text": "Everybody notices day three sixty-five.", "pause_after": 0.25},
+    {"id": "b10", "scene": "ruleTitle", "text": "So here's the one percent rule."},
+    {"id": "b11", "scene": "rule1", "text": "Don't chase a big change."},
+    {"id": "b12", "scene": "rule2", "text": "Pick one tiny thing, and do it again tomorrow.", "pause_after": 0.25},
+    {"id": "b13", "scene": "end", "text": "Save this for day two."}
+  ]
+}

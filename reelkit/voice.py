@@ -25,6 +25,33 @@ def norm(w):
     return re.sub(r"[^\w']", "", w.lower().replace("’", "'"))
 
 
+_ONES = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split()
+_TENS = "_ _ twenty thirty forty fifty sixty seventy eighty ninety".split()
+
+
+def _int_words(n):
+    if n < 20: return [_ONES[n]]
+    if n < 100: return [_TENS[n // 10]] + ([_ONES[n % 10]] if n % 10 else [])
+    if n < 1000: return [_ONES[n // 100], "hundred"] + (_int_words(n % 100) if n % 100 else [])
+    if n < 1_000_000: return _int_words(n // 1000) + ["thousand"] + (_int_words(n % 1000) if n % 1000 else [])
+    return [str(n)]
+
+
+def spell(word):
+    """Whisper writes numbers as digits ("37", "1%", "0.03", "$5"); the script spells them out.
+    Expand a recognised token into spoken words so matching and alignment line up."""
+    w = word.strip().replace(",", "")
+    m = re.fullmatch(r"([$£€₹]?)(\d+)(?:\.(\d+))?(%|x|×)?([.,!?;:]*)", w)
+    if not m: return [word]
+    cur, i, dec, suf, _ = m.groups()
+    out = _int_words(int(i)) if len(i) <= 6 else list(i)
+    if dec: out += ["point"] + [_ONES[int(c)] for c in dec]
+    if suf == "%": out.append("percent")
+    elif suf: out.append("times")
+    if cur: out.append({"$": "dollars", "£": "pounds", "€": "euros", "₹": "rupees"}[cur])
+    return out
+
+
 def syllables(w):
     w = norm(w) or "x"
     if w.isdigit():
@@ -76,7 +103,13 @@ def align_chunk(model, audio, idx, words, s, e, prompt, language="en"):
     segs, _ = model.transcribe(audio.astype(np.float32) if SR == 16000 else resample16(audio),
                                language=language, word_timestamps=True, initial_prompt=prompt,
                                vad_filter=False, beam_size=5)
-    hyp = [w for sg in segs for w in (sg.words or [])]
+    hyp = []
+    for sg in segs:   # digits -> words, splitting the token's time evenly ("37" -> thirty, seven)
+        for w in (sg.words or []):
+            parts = spell(w.word)
+            step = (w.end - w.start) / len(parts)
+            hyp += [type("W", (), {"word": p_, "start": w.start + k * step, "end": w.start + (k + 1) * step})
+                    for k, p_ in enumerate(parts)]
     if not hyp:
         return fallback
     a = [norm(words[i]["w"]) for i in idx]
@@ -177,7 +210,7 @@ def _match(a_text, audio, wmodel):
     Character-level, so a name spelled differently by whisper ("Karthikeya") only costs
     a few letters instead of a whole word; dropped or invented words still score low."""
     segs, _ = wmodel.transcribe(resample16(audio), language="en", beam_size=5)
-    hyp = "".join(norm(w) for s in segs for w in s.text.split())
+    hyp = "".join(norm(x) for s in segs for w in s.text.split() for x in spell(w))
     ref = "".join(norm(w) for w in a_text.split())
     return difflib.SequenceMatcher(a=ref, b=hyp, autojunk=False).ratio()
 

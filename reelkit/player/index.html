@@ -4,6 +4,9 @@
 @font-face{font-family:'Plex';src:url(fonts/IBMPlexMono-Regular.woff2) format('woff2');font-weight:400}
 @font-face{font-family:'Plex';src:url(fonts/IBMPlexMono-Medium.woff2) format('woff2');font-weight:500}
 @font-face{font-family:'Plex';src:url(fonts/IBMPlexMono-Italic.woff2) format('woff2');font-weight:400;font-style:italic}
+@font-face{font-family:'Anton';src:url(fonts/Anton-Regular.woff2) format('woff2');font-weight:400}
+@font-face{font-family:'Inter';src:url(fonts/Inter-500.woff2) format('woff2');font-weight:500}
+@font-face{font-family:'Inter';src:url(fonts/Inter-800.woff2) format('woff2');font-weight:800}
 html,body{margin:0;background:#111;overflow:hidden}
 #frame{position:relative;width:1080px;height:1920px;overflow:hidden;background:#E4DFD5}
 #stage{position:absolute;left:0;top:0;width:1080px;height:1400px;overflow:hidden;background:#E8E3D9}
@@ -16,6 +19,14 @@ html,body{margin:0;background:#111;overflow:hidden}
 #paper{position:absolute;inset:0;pointer-events:none;mix-blend-mode:multiply;opacity:.55}
 #vig{position:absolute;left:0;top:0;width:1080px;height:1400px;pointer-events:none;
   background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 55%,rgba(0,0,0,.16) 100%)}
+/* full-bleed layout: scene fills the whole 1080x1920 frame */
+#frame.full #stage,#frame.full #stage svg,#frame.full #vig{height:1920px}
+#frame.full #band{display:none}
+/* pop captions: 1-3 big words, the spoken one highlighted (short-form style) */
+#pop{position:absolute;left:60px;right:60px;text-align:center;pointer-events:none;
+  font:400 104px/1.08 'Anton',sans-serif;color:#fff;letter-spacing:.01em;
+  paint-order:stroke fill;-webkit-text-stroke:14px rgba(0,0,0,.92);text-shadow:0 10px 22px rgba(0,0,0,.45)}
+#pop span{display:inline-block;margin:0 .14em;transform-origin:50% 70%}
 #err{position:absolute;left:20px;top:20px;right:20px;font:24px monospace;color:#c00;background:#fff;white-space:pre-wrap}
 </style></head>
 <body>
@@ -55,6 +66,7 @@ html,body{margin:0;background:#111;overflow:hidden}
         <feFlood flood-color="#120d08" flood-opacity=".25"/><feComposite in2="o" operator="in" result="sh"/>
         <feMerge><feMergeNode in="sh"/><feMergeNode in="d"/></feMerge>
       </filter>
+      <filter id="mblur" x="-10%" y="-10%" width="120%" height="120%"><feGaussianBlur id="mblurG" stdDeviation="0 0"/></filter>
       <filter id="grain" x="0" y="0" width="100%" height="100%" color-interpolation-filters="sRGB">
         <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="9" result="fn"/>
         <feColorMatrix in="fn" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -0.9 0.6" result="fa"/>
@@ -62,10 +74,13 @@ html,body{margin:0;background:#111;overflow:hidden}
         <feMerge><feMergeNode in="SourceGraphic"/><feMergeNode in="gi"/></feMerge>
       </filter>
     </defs>
-    <g id="cam"><g id="scene"></g></g>
+    <!-- B = outgoing shot during a transition, A = current shot -->
+    <g id="trB"><g id="camB"><g id="sceneB"></g></g></g>
+    <g id="trA"><g id="camA"><g id="sceneA"></g></g></g>
   </svg></div>
   <div id="vig"></div>
   <div id="band"><div id="cap"></div></div>
+  <div id="pop"></div>
   <canvas id="paper" width="1080" height="1920"></canvas>
 </div>
 <script type="module">
@@ -86,17 +101,65 @@ window.addEventListener('error', e => showErr(e.error || e.message));
     x.lineWidth = .6 + r(); x.beginPath(); x.moveTo(px, py); x.quadraticCurveTo(px + Math.cos(ang + 1) * l / 2, py + Math.sin(ang + 1) * l / 2, px + Math.cos(ang) * l, py + Math.sin(ang) * l); x.stroke(); }
 })();
 
-let TL, SCENES;
+let TL, SCENES, ST = {}, POP = [], SH = 1400;
+// overlay mode (footage reels): transparent page, composited over build/base.mp4 by render.mjs
+const OVERLAY = q.get('overlay') === '1';
+if (OVERLAY) { const st = document.createElement('style');
+  st.textContent = 'html,body,#frame,#stage{background:transparent!important}#paper{display:none}#vig{opacity:.6}';
+  document.head.appendChild(st); }
 async function load() {
   TL = await (await fetch(`/${project}/build/timeline.json?ts=${Date.now()}`)).json();
   const mod = await import(`/${project}/scenes.js?ts=${Date.now()}`);
   SCENES = mod.default || mod.scenes;
+  const script = await (await fetch(`/${project}/script.json?ts=${Date.now()}`)).json().catch(() => ({}));
+  applyStyle(script.style || {});
   const missing = TL.shots.map(s => s.scene).filter(n => !SCENES[n]);
-  if (missing.length) throw new Error('scenes.js is missing: ' + [...new Set(missing)].join(', '));
-  await document.fonts.load("500 46px Plex"); await document.fonts.load("400 46px Plex"); await document.fonts.ready;
+  if (OVERLAY) for (const m of missing) SCENES[m] = () => '';   // footage reels: shots without overlay art
+  else if (missing.length) throw new Error('scenes.js is missing: ' + [...new Set(missing)].join(', '));
+  for (const f of ["500 46px Plex", "400 46px Plex", "400 46px Anton", "500 46px Inter", "800 46px Inter"]) await document.fonts.load(f);
+  await document.fonts.ready;
   window.duration = TL.duration; window.ready = true;
   seek(+(q.get('t') || 0));
 }
+
+
+// style (script.json "style"): layout band|full, captions band|pop|none, transition, grain
+function applyStyle(st) {
+  ST = { layout: 'band', grain: st.layout === 'full' ? 0.22 : 0.55, transition: 'cut', transitionDur: 0.3, ...st };
+  ST.captions = st.captions || (ST.layout === 'full' ? 'pop' : 'band');
+  if (ST.layout === 'full') { $('frame').classList.add('full'); SH = 1920; $('svg').setAttribute('viewBox', '0 0 1080 1920'); }
+  $('paper').style.opacity = ST.grain;
+  if (ST.vignette === false) $('vig').style.display = 'none';
+  const P = ST.pop = { y: 1300, size: 104, font: 'Anton', weight: 400, upper: true, color: '#FFFFFF', accent: '#FFD23F', stroke: 14, maxWords: 3, maxChars: 16, ...(st.pop || {}) };
+  const el = $('pop'); el.style.top = P.y + 'px'; el.style.color = P.color;
+  el.style.font = `${P.weight} ${P.size}px/1.08 '${P.font}',sans-serif`;
+  el.style.webkitTextStroke = P.stroke ? `${P.stroke}px rgba(0,0,0,.92)` : '0';
+  if (!P.stroke) el.style.textShadow = 'none';
+  if (P.upper) el.style.textTransform = 'uppercase';
+  if (ST.captions === 'pop') buildPop();
+}
+
+// split each caption phrase into pages of <= maxWords / maxChars words
+function buildPop() {
+  const P = ST.pop; POP = [];
+  for (const c of TL.captions) {
+    let page = [];
+    const flush = () => { if (page.length) POP.push(page); page = []; };
+    for (const i of c.words) {
+      const len = page.reduce((a, j) => a + TL.words[j].w.length + 1, 0) + TL.words[i].w.length;
+      if (page.length >= P.maxWords || (page.length && len > P.maxChars)) flush();
+      page.push(i);
+      if (/[.,!?;:]$/.test(TL.words[i].w) && page.length >= 2) flush();
+    }
+    flush();
+  }
+  POP = POP.map((ws, k) => ({ words: ws, start: TL.words[ws[0]].s - 0.04, end: k + 1 < POP.length ? TL.words[POP[k + 1][0]].s - 0.04 : TL.words[ws[ws.length - 1]].e + 0.4 }));
+  for (let k = 0; k < POP.length - 1; k++) POP[k].end = Math.min(POP[k].end, Math.max(TL.words[POP[k].words.at(-1)].e + 0.6, POP[k].start + 0.3));
+}
+
+const springOut = p => p >= 1 ? 1 : 1 - Math.exp(-7 * p) * Math.cos(p * 9);   // fast overshoot settle
+const expoOut = p => p >= 1 ? 1 : 1 - Math.pow(2, -10 * p);                   // ~ bezier(.16,1,.3,1)
+const inOut = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
 
 function shotAt(t) { const S = TL.shots; for (let i = S.length - 1; i >= 0; i--) if (t >= S[i].start) return [S[i], i]; return [S[0], 0]; }
 
@@ -111,32 +174,76 @@ function makeS(shot, idx, t) {
     if (hit < 0) console.warn(`s.at("${w}") not found in shot ${shot.scene}`); return hit < 0 ? 0 : hit; };
   const atEnd = (w, k = 0) => { const target = norm(w); for (const x of words) if (norm(x.w) === target && k-- === 0) return x.e - shot.start; return d; };
   const cues = shot.beats.map(b => TL.beats[b].start - shot.start);
-  return { t: rel, d, p: Math.min(1, Math.max(0, rel / d)), at, atEnd, cues, shot: idx, beat: shot.beats.map(b => TL.beats[b]), time: t, data: shot.data || {}, total: TL.duration };
+  return { t: rel, d, p: Math.min(1, Math.max(0, rel / d)), at, atEnd, cues, shot: idx, beat: shot.beats.map(b => TL.beats[b]), time: t, data: shot.data || {}, total: TL.duration,
+    words: words.map(x => ({ w: x.w, s: x.s - shot.start, e: x.e - shot.start })), H: SH };
+}
+
+function drawShot(shot, idx, t, sceneId, camId) {
+  const s = makeS(shot, idx, t), def = SCENES[shot.scene];
+  const fn = typeof def === 'function' ? def : def.draw;
+  try { $(sceneId).innerHTML = fn(s); } catch (e) { showErr(`scene "${shot.scene}" threw at t=${s.t.toFixed(2)}: ${e.stack || e}`); throw e; }
+  // camera: slow push-in by default (paper on a table, phone held above it)
+  const cam = (typeof def === 'object' && def.camera !== undefined) ? def.camera : (ST.camera ?? {});
+  if (cam === false) $(camId).removeAttribute('transform');
+  else { const z0 = cam.from ?? 1.0, z1 = cam.to ?? 1.06, [ox, oy] = cam.origin || [540, SH / 2];
+    const z = z0 + (z1 - z0) * inOut(s.p);
+    $(camId).setAttribute('transform', `translate(${ox} ${oy}) scale(${z.toFixed(4)}) translate(${-ox} ${-oy})`); }
+  return def;
 }
 
 function seek(t) {
   if (!TL) return;
   t = Math.max(0, Math.min(t, TL.duration - 1e-3));
-  const [shot, idx] = shotAt(t), s = makeS(shot, idx, t);
-  const def = SCENES[shot.scene];
-  const fn = typeof def === 'function' ? def : def.draw;
-  try { $('scene').innerHTML = fn(s); } catch (e) { showErr(`scene "${shot.scene}" threw at t=${s.t.toFixed(2)}: ${e.stack || e}`); throw e; }
-  // camera: slow push-in by default (paper on a table, phone held above it)
-  const cam = (typeof def === 'object' && def.camera !== undefined) ? def.camera : {};
-  if (cam === false) $('cam').removeAttribute('transform');
-  else { const z0 = cam.from ?? 1.0, z1 = cam.to ?? 1.06, [ox, oy] = cam.origin || [540, 700];
-    const pp = s.p, e = pp < .5 ? 2 * pp * pp : 1 - Math.pow(-2 * pp + 2, 2) / 2, z = z0 + (z1 - z0) * e;
-    $('cam').setAttribute('transform', `translate(${ox} ${oy}) scale(${z.toFixed(4)}) translate(${-ox} ${-oy})`); }
-  renderCaption(t);
+  const [shot, idx] = shotAt(t);
+  const def = drawShot(shot, idx, t, 'sceneA', 'camA');
+  // transition into this shot: scene def `transition` overrides style.transition
+  const kind = (typeof def === 'object' && def.transition) || shot.data?.transition || ST.transition;
+  const dur = ST.transitionDur, rel = t - shot.start;
+  let trA = '', trB = '', oA = 1, oB = 1, blur = 0;
+  if (idx > 0 && kind !== 'cut' && rel < dur) {
+    drawShot(TL.shots[idx - 1], idx - 1, t, 'sceneB', 'camB');
+    const p = rel / dur, e = inOut(p);
+    if (kind === 'push') { trA = `translate(0 ${(SH * (1 - e)).toFixed(1)})`; trB = `translate(0 ${(-SH * e).toFixed(1)})`; blur = Math.sin(p * Math.PI) * 18; }
+    else if (kind === 'whip') { trA = `translate(${(1080 * (1 - e)).toFixed(1)} 0)`; trB = `translate(${(-1080 * e).toFixed(1)} 0)`; blur = Math.sin(p * Math.PI) * 40; }
+    else if (kind === 'zoom') { const zi = 0.88 + 0.12 * expoOut(p), zo = 1 + 0.3 * e;
+      trA = `translate(540 ${SH / 2}) scale(${zi.toFixed(4)}) translate(-540 ${-SH / 2})`; trB = `translate(540 ${SH / 2}) scale(${zo.toFixed(4)}) translate(-540 ${-SH / 2})`;
+      oA = Math.min(1, p * 2.2); oB = 1 - e; }
+    else { oA = e; } // fade
+  } else $('sceneB').innerHTML = '';
+  const ax = kind === 'push' ? `0 ${blur.toFixed(1)}` : `${blur.toFixed(1)} 0`;
+  $('mblurG').setAttribute('stdDeviation', ax);
+  for (const [id, tr, o] of [['trA', trA, oA], ['trB', trB, oB]]) {
+    const el = $(id); tr ? el.setAttribute('transform', tr) : el.removeAttribute('transform');
+    o < 1 ? el.setAttribute('opacity', o.toFixed(3)) : el.removeAttribute('opacity');
+    blur > 0.5 ? el.setAttribute('filter', 'url(#mblur)') : el.removeAttribute('filter');
+  }
+  const capsOff = (typeof def === 'object' && def.captions === false) || shot.data?.captions === false;
+  renderCaption(capsOff ? -1 : t);
   return true;
 }
 
+const escH = w => w.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+// style.display: {"thirty-seven": "37"} shows a different spelling in captions than was spoken
+const disp = w => { const D = ST.display; if (!D) return w; const k = w.toLowerCase().replace(/[^\p{L}\p{N}\p{M}'-]/gu, '');
+  return D[k] != null ? D[k] + (w.match(/[.,!?;:]+$/)?.[0] || '') : w; };
 function renderCaption(t) {
+  $('cap').innerHTML = ''; $('pop').innerHTML = '';
+  if (t < 0 || ST.captions === 'none') return;
+  if (ST.captions === 'pop') {
+    const pg = POP.find(c => t >= c.start && t < c.end); if (!pg) return;
+    const P = ST.pop, ins = springOut(Math.min(1, (t - pg.start) / 0.18));
+    $('pop').style.transform = `scale(${(0.82 + 0.18 * ins).toFixed(4)})`;
+    $('pop').innerHTML = pg.words.map(i => { const w = TL.words[i];
+      const on = t >= w.s - 0.03 && (t < w.e + 0.05 || i === pg.words.at(-1));
+      const k = on ? springOut(Math.min(1, (t - w.s + 0.03) / 0.16)) : 0;
+      return `<span style="color:${on ? P.accent : P.color};transform:scale(${(1 + 0.1 * k).toFixed(3)}) rotate(${on ? -1.5 * k : 0}deg)">${escH(disp(w.w))}</span>`; }).join('');
+    return;
+  }
   const C = TL.captions; let cap = null;
   for (const c of C) if (t >= c.start && t < c.end) { cap = c; break; }
-  if (!cap) { $('cap').innerHTML = ''; return; }
+  if (!cap) return;
   $('cap').innerHTML = cap.words.map(i => { const w = TL.words[i];
-    return `<span class="${t >= w.s - 0.02 ? 's' : 'u'}">${w.w.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</span>`; }).join(' ');
+    return `<span class="${t >= w.s - 0.02 ? 's' : 'u'}">${escH(disp(w.w))}</span>`; }).join(' ');
 }
 window.seek = seek;
 load().catch(showErr);

@@ -32,6 +32,14 @@ reelkit/tts_chatterbox.py expressive TTS worker (own venv)
 projects/ganesha-rule/    complete worked example — read it before writing a new one
 ```
 
+**Where reelkit lives**: in this repo, `reelkit/` is at the root. When these skills are
+installed as the `reelkit` plugin in another workspace, the scripts are in the plugin folder
+(the folder that contains `.claude/skills/`, three levels above this SKILL.md): run them by that path
+from the workspace root, e.g. `node <plugin>/reelkit/render.mjs projects/<slug>`. Projects are
+always created under `projects/` in the current folder; scenes import `/reelkit/player/*.js`
+either way (the renderer serves the kit). Other formats: `reel-craft` (plan/route),
+`kinetic-reel`, `data-reel`, `ai-reel`, `reel-analyze`.
+
 ## Workflow
 
 Track these steps with the task tools; the user may stop you after any of them.
@@ -90,5 +98,7 @@ Track these steps with the task tools; the user may stop you after any of them.
   as jokes. Use `credit()` only for real attributions; for your own art don't fake museum
   labels.
 * Keep the narration voice first-person and conversational ("And honestly, I think…").
-* Voice is a local open-weights TTS (Kokoro). If the user wants a different/cloned voice,
-  they can supply a WAV that matches the script and you skip synthesis (see reel-voice).
+* Voice is a local open-weights TTS (Chatterbox or Kokoro). If the user wants a different voice,
+  they can supply a recording that matches the script and you skip synthesis (see reel-voice).
+* When the user says "make it like this video", run `reel-analyze` on the reference first and
+  match its measured pacing (cuts/10 s, motion energy, wpm), not its content.

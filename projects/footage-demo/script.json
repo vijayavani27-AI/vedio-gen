@@ -1,0 +1,13 @@
+{
+  "title": "Footage demo",
+  "format": "footage",
+  "style": { "layout": "full", "background": "video", "captions": "pop", "camera": false,
+             "pop": {"y": 1300, "size": 88, "accent": "#5CE1E6"} },
+  "voice": {"voice": "am_michael", "speed": 1.05, "gap": 0.22},
+  "music": {"bed": "pad", "key": "D", "level": -24, "sfx": false},
+  "beats": [
+    {"id": "b01", "scene": "title", "text": "Every reel in this kit can also run on real footage.", "image": "images/b01.png", "move": "in"},
+    {"id": "b02", "scene": "none", "text": "Drop in clips from an AI video model or your phone, and the voice sets the timing.", "clip": "clips/b02.mp4"},
+    {"id": "b03", "scene": "outro", "text": "Titles and captions are drawn on top.", "clip": "clips/b03.mp4", "speed": 0.8}
+  ]
+}

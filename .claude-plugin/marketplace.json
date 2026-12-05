@@ -1,0 +1,14 @@
+{
+  "name": "vedio-gen",
+  "owner": { "name": "vedio-gen" },
+  "metadata": { "description": "Video-creation skills for Claude: generated reels end to end." },
+  "plugins": [
+    {
+      "name": "reelkit",
+      "source": "./",
+      "description": "Plan, script, draw, voice, caption and render vertical reels (story, kinetic, data, AI-footage) — plus reference-video analysis.",
+      "version": "1.1.0",
+      "category": "media"
+    }
+  ]
+}

@@ -6,6 +6,9 @@
 //   node reelkit/render.mjs projects/<slug> --at 12.5    single frame -> build/frame.png
 //   options: --fps 30  --workers 4  --from 10 --to 20 (partial)  --draft (540x960, fast)
 //
+// Footage reels ("style": {"background": "video"} + build/base.mp4 from reelkit/assemble.py):
+// scenes.js + captions are rendered on a transparent page and composited over the footage.
+//
 // Each frame is produced by calling window.seek(t) in the player, so output is
 // deterministic and frame-exact; nothing depends on wall-clock time.
 import { createServer } from 'node:http';
@@ -20,12 +23,16 @@ const require = createRequire(import.meta.url);
 let chromium;
 try { ({ chromium } = require('playwright')); } catch { ({ chromium } = await import('playwright')); }
 
+// KIT: the folder that holds reelkit/ (this repo, or the plugin root when installed as a plugin).
+// WORK: the user's working folder, which holds projects/. Usually the same folder.
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const WORK = process.cwd();
 const args = process.argv.slice(2);
 const flag = (k, d) => { const i = args.indexOf('--' + k); return i < 0 ? d : (args[i + 1] && !args[i + 1].startsWith('--') ? args[i + 1] : true); };
 const projArg = args.find(a => !a.startsWith('--') && !/^[\d.]+$/.test(a));
 if (!projArg) { console.error('usage: node reelkit/render.mjs projects/<slug> [--stills|--at T|--draft]'); process.exit(1); }
-const projAbs = path.resolve(projArg), proj = path.relative(ROOT, projAbs).split(path.sep).join('/');
+const projAbs = path.resolve(projArg), proj = path.relative(WORK, projAbs).split(path.sep).join('/');
+if (proj.startsWith('..')) { console.error('run from a folder that contains the project (cd to the repo/workspace root)'); process.exit(1); }
 const build = path.join(projAbs, 'build'), slug = path.basename(projAbs);
 const fps = +flag('fps', 30), draft = !!flag('draft', false);
 const workers = +flag('workers', Math.max(1, Math.min(6, os.cpus().length)));
@@ -35,14 +42,18 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/jav
 const server = createServer(async (req, res) => {
   try {
     const p = decodeURIComponent(new URL(req.url, 'http://x').pathname);
-    const f = path.join(ROOT, p);
-    if (!f.startsWith(ROOT)) throw 0;
+    const base = p.startsWith('/reelkit/') ? ROOT : WORK, f = path.join(base, p);
+    if (!f.startsWith(base)) throw 0;
     const body = await readFile(f);
     res.writeHead(200, { 'content-type': MIME[path.extname(f)] || 'application/octet-stream', 'cache-control': 'no-store' }); res.end(body);
   } catch { res.writeHead(404); res.end(); }
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
-const url = `http://127.0.0.1:${server.address().port}/reelkit/player/index.html?project=${encodeURIComponent(proj)}`;
+const script = JSON.parse(await readFile(path.join(projAbs, 'script.json'), 'utf8').catch(() => '{}'));
+const baseVideo = path.join(build, 'base.mp4');
+const overlay = script.style?.background === 'video';
+if (overlay) await access(baseVideo).catch(() => { console.error(`style.background is "video" but ${baseVideo} is missing — run: python3 ${path.relative(WORK, path.join(ROOT, 'reelkit', 'assemble.py'))} ${proj}`); process.exit(1); });
+const url = `http://127.0.0.1:${server.address().port}/reelkit/player/index.html?project=${encodeURIComponent(proj)}${overlay ? '&overlay=1' : ''}`;
 
 const tl = JSON.parse(await readFile(path.join(build, 'timeline.json'), 'utf8').catch(() => { console.error(`missing ${build}/timeline.json — run: python3 reelkit/voice.py ${proj}`); process.exit(1); }));
 const browser = await chromium.launch({ args: ['--disable-gpu', '--font-render-hinting=none', '--disable-lcd-text'] });
@@ -61,6 +72,13 @@ async function openPage() {
 const shotFrame = async (page, t, opts = {}) => {
   const ok = await page.evaluate(t => { try { return window.seek(t); } catch (e) { return String(e.stack || e); } }, t);
   if (ok !== true) throw new Error(`frame t=${t.toFixed(3)}: ${ok}`);
+  if (overlay) {   // transparent PNG; stills are composited over the footage frame for QA
+    const png = await page.screenshot({ type: 'png', omitBackground: true });
+    if (!opts.path) return png;
+    const tmp = opts.path + '.ov.png'; await writeFile(tmp, png);
+    spawnSync('ffmpeg', ['-y', '-v', 'error', '-ss', t.toFixed(3), '-i', baseVideo, '-i', tmp, '-filter_complex', '[0:v]scale=1080:1920[b];[b][1:v]overlay=0:0', '-frames:v', '1', opts.path]);
+    await rm(tmp); return;
+  }
   return page.screenshot({ type: opts.type || 'jpeg', quality: opts.type === 'png' ? undefined : 93, path: opts.path });
 };
 
@@ -106,8 +124,11 @@ try {
       const a = f0 + w * per, b = Math.min(f1, a + per); if (a >= b) return;
       const out = path.join(segDir, `seg_${String(w).padStart(2, '0')}.mp4`); segs[w] = out;
       const { page } = await openPage();
-      const ff = spawn('ffmpeg', ['-y', '-v', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
-        '-vf', 'scale=1080:1920:flags=lanczos', '-c:v', 'libx264', '-preset', draft ? 'veryfast' : 'medium', '-crf', draft ? '26' : String(flag('crf', 22)), '-pix_fmt', 'yuv420p', '-r', String(fps), out], { stdio: ['pipe', 'inherit', 'inherit'] });
+      const input = overlay
+        ? ['-ss', (a / fps).toFixed(4), '-t', ((b - a) / fps).toFixed(4), '-i', baseVideo, '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'png', '-i', '-',
+           '-filter_complex', `[0:v]fps=${fps},scale=1080:1920,setsar=1[b];[1:v]scale=1080:1920:flags=lanczos[o];[b][o]overlay=0:0:eof_action=pass`]
+        : ['-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-', '-vf', 'scale=1080:1920:flags=lanczos'];
+      const ff = spawn('ffmpeg', ['-y', '-v', 'error', ...input, '-frames:v', String(b - a), '-c:v', 'libx264', '-preset', draft ? 'veryfast' : 'medium', '-crf', draft ? '26' : String(flag('crf', 22)), '-pix_fmt', 'yuv420p', '-r', String(fps), out], { stdio: ['pipe', 'inherit', 'inherit'] });
       const closed = new Promise((res, rej) => ff.on('close', c => c ? rej(new Error('ffmpeg exited ' + c)) : res()));
       for (let f = a; f < b; f++) {
         const buf = await shotFrame(page, f / fps);

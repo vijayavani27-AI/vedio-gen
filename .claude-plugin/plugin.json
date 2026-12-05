@@ -1,0 +1,10 @@
+{
+  "name": "reelkit",
+  "version": "1.1.0",
+  "description": "Fully generated vertical reels with Claude: plan (reel-craft), paper-cutout story reels, bold kinetic-typography reels, data/chart explainers, AI-footage reels, reference-video analysis — scripted, drawn in code, voiced with local TTS, captioned and rendered to 1080x1920 MP4.",
+  "author": { "name": "vedio-gen" },
+  "repository": "https://github.com/vijayavani27-ai/vedio-gen",
+  "license": "MIT",
+  "keywords": ["video", "reels", "shorts", "tiktok", "animation", "tts", "kinetic-typography", "explainer"],
+  "skills": "./.claude/skills/"
+}

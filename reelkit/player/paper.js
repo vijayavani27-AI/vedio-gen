@@ -33,6 +33,29 @@ export const ease = {
   // settles like a paper cutout dropped onto a table
   drop: p => p >= 1 ? 1 : 1 - Math.cos(p * Math.PI * 2.5) * Math.exp(-6 * p) * (1 - p),
 };
+/** cubic-bezier easing like CSS / Remotion Easing.bezier: bezier(.16,1,.3,1) = crisp "expo out" */
+export function bezier(x1, y1, x2, y2) {
+  const A = (a, b) => 1 - 3 * b + 3 * a, B = (a, b) => 3 * b - 6 * a, Cc = a => 3 * a;
+  const at = (t, a, b) => ((A(a, b) * t + B(a, b)) * t + Cc(a)) * t;
+  const slope = (t, a, b) => 3 * A(a, b) * t * t + 2 * B(a, b) * t + Cc(a);
+  return p => { if (p <= 0) return 0; if (p >= 1) return 1; let t = p;
+    for (let i = 0; i < 8; i++) { const sl = slope(t, x1, x2); if (Math.abs(sl) < 1e-6) break; t -= (at(t, x1, x2) - p) / sl; }
+    return at(clamp(t), y1, y2); };
+}
+ease.expo = bezier(0.16, 1, 0.3, 1);      // entrances: fast start, long soft landing
+ease.snap = bezier(0.7, 0, 0.84, 0);      // exits: slow start, quick finish
+ease.smooth = bezier(0.45, 0, 0.55, 1);   // moves / camera
+/** damped spring 0 -> 1 over time (seconds since start), deterministic closed form.
+ *  default (damping 26) = critically damped, no bounce, settles in ~0.5 s; damping 10-14 = bouncy pop. */
+export function spring(t, { stiffness = 170, damping = 26, mass = 1 } = {}) {
+  if (t <= 0) return 0;
+  const w0 = Math.sqrt(stiffness / mass), z = damping / (2 * Math.sqrt(stiffness * mass));
+  if (z < 0.999) { const wd = w0 * Math.sqrt(1 - z * z);
+    return 1 - Math.exp(-z * w0 * t) * (Math.cos(wd * t) + (z * w0 / wd) * Math.sin(wd * t)); }
+  if (z <= 1.001) return 1 - Math.exp(-w0 * t) * (1 + w0 * t);
+  const q = Math.sqrt(z * z - 1), r1 = w0 * (z - q), r2 = w0 * (z + q);
+  return 1 - (r2 * Math.exp(-r1 * t) - r1 * Math.exp(-r2 * t)) / (r2 - r1);
+}
 /** eased progress through [a, b] */
 export const ep = (t, a, b, fn = ease.inOut) => fn(seg(t, a, b));
 /** seeded PRNG (mulberry32) — use for scatter so frames are deterministic */
@@ -311,4 +334,31 @@ export const route = (d, p, { stroke = C.bone, sw = 4 } = {}) => draw(d, p, { st
 export function qpt(x0, y0, cx, cy, x1, y1, p) {
   const a = (1 - p) * (1 - p), b = 2 * (1 - p) * p, c = p * p;
   return [a * x0 + b * cx + c * x1, a * y0 + b * cy + c * y1];
+}
+
+// ---------------------------------------------------------------- highlights (word-synced emphasis)
+/** Emphasise a box (x, y, w, h — usually a word or line of text) as it is spoken, p = 0..1.
+ *  kind: 'marker' (highlighter sweep, draw BEFORE the text), 'underline', 'circle', 'strike', 'box'. */
+export function mark(x, y, w, h, p, { kind = 'marker', color = C.red, sw = 8, o = 1, seed = 3 } = {}) {
+  p = clamp(p); if (p <= 0) return '';
+  const r = rng(seed), j = (a = 6) => (r() - .5) * a;
+  if (kind === 'marker') {
+    const ww = w * ease.expo(p) + 16;
+    return `<path d="M${n(x - 8)} ${n(y + h * .12 + j(4))} L${n(x - 8 + ww)} ${n(y + h * .08 + j(4))} L${n(x - 8 + ww + j(6))} ${n(y + h * .95 + j(4))} L${n(x - 10)} ${n(y + h + j(4))}Z" fill="${color}" opacity="${o * .85}"/>`;
+  }
+  if (kind === 'underline') return draw(`M${n(x - 6)} ${n(y + h + 10)} Q${n(x + w / 2)} ${n(y + h + 4 + j(10))} ${n(x + w + 8)} ${n(y + h + 8 + j(6))}`, ease.expo(p), { stroke: color, sw, o });
+  if (kind === 'strike') return draw(`M${n(x - 10)} ${n(y + h * .55 + j(8))} L${n(x + w + 10)} ${n(y + h * .45 + j(8))}`, ease.expo(p), { stroke: color, sw, o });
+  if (kind === 'box') return draw(`M${n(x - 14)} ${n(y - 10)} H${n(x + w + 14)} V${n(y + h + 12)} H${n(x - 14)}Z`, ease.expo(p), { stroke: color, sw, o });
+  // circle: a hand-drawn loop that overshoots its start, like a pen
+  const cx = x + w / 2, cy = y + h / 2, rx = w / 2 + 34, ry = h / 2 + 26, pts = [];
+  for (let i = 0; i <= 40; i++) { const a = -2.2 + i / 40 * Math.PI * 2.15, k = 1 + .05 * Math.sin(i * .9 + seed);
+    pts.push(`${n(cx + Math.cos(a) * rx * k)} ${n(cy + Math.sin(a) * ry * k)}`); }
+  return draw('M' + pts.join(' L'), ease.inOut(p), { stroke: color, sw, o });
+}
+/** typewriter reveal: the first round(len * p) characters */
+export const typeOn = (str, p) => String(str).slice(0, Math.round(String(str).length * clamp(p)));
+/** counter that ticks from a to b with ease-out; dec decimals; group thousands */
+export function countUp(a, b, p, { dec = 0, fn = ease.out, sep = ',' } = {}) {
+  const v = lerp(a, b, fn(clamp(p))), s = v.toFixed(dec), [i, f] = s.split('.');
+  return i.replace(/\B(?=(\d{3})+(?!\d))/g, sep) + (f ? '.' + f : '');
 }

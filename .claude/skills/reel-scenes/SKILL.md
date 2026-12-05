@@ -41,8 +41,12 @@ finishes drawing on the stressed word, an object falls on "certificates".
   else except emphasis marks (an underline, a finish line, the rule number).
 * **Cast colours stay fixed** for the whole film. Define them once at the top
   (`const GANESHA = '#C4874A'`) and make helpers (`ganesha(x, y, opts)`).
-* **One idea, one motion per shot.** Something must move every frame: draw-on line, drop-in
-  tag, a walk cycle, a scroll, a count. Plus the automatic camera push.
+* **One idea, one BIG motion per shot.** Something must move every frame: draw-on line,
+  drop-in tag, a walk cycle, a scroll, a count — and in most shots one large travel move
+  (a figure crossing the frame, a prop sliding in from off-screen, a pan across a wide
+  scene). Measured with `reelkit/analyze.py`, the reference paper reels move ~25% of the
+  frame for ~2 s in most shots (motion energy ≈ 15); our first Ganesha render scored 1.4
+  because most shots only had the camera push. Aim for ≥ 5 (see `reel-analyze`).
 * **Rhythm:** alternate light paper scenes with dark `C.night` scenes for tension, wonder or
   the "rule" title. Roughly 1 dark in 4.
 * **Tags** are the typography of the film: `tag('13th day', x, y, {p})` typewriter labels for
@@ -93,6 +97,17 @@ Recipes that work (see `projects/ganesha-rule/scenes.js`):
 * **Typewriter card + red underline** for the question/rule: `typeCard()` helper + `draw()`.
 * **Orbit vs small circle**: `draw(ring(...), p, {dash})` grey for the long way, red solid for the clever way.
 * **Pop-in**: `g(g(content, { s: lerp(.4, 1, ease.back(p)) }), { x, y, o: seg(p, 0, .15) })`.
+* **Springs and crisp easing** (Remotion-style): `spring(s.t - s.at('word'), { damping: 12 })`
+  for a bouncy landing, `ease.expo` (= bezier .16,1,.3,1) for entrances, `ease.snap` for exits,
+  `bezier(x1, y1, x2, y2)` for any CSS curve.
+* **Emphasis marks** on text/tags: `mark(x, y, w, h, p, { kind: 'underline' | 'circle' | 'strike' | 'marker' | 'box', color: C.red })`
+  — a hand-drawn pen stroke keyed to the spoken word. `typeOn(str, p)`, `countUp(a, b, p)` for
+  typewriter text and ticking numbers.
+* **Mixing kits**: a paper reel may cut to a chart shot — import `lineChart`, `bars`, `kinetic`
+  from `/reelkit/player/bold.js` (call `theme('cream')` for a paper-friendly palette).
+* **Transitions** between shots: `"style": {"transition": "push" | "whip" | "zoom" | "fade"}` in
+  script.json, or per scene `{ transition: 'whip', draw }`. Story reels default to hard cuts
+  (the paper rustle covers them); use a transition only for a change of world (story → modern life).
 * **Walk around something** with depth: position on an ellipse, scale by y, draw behind
   when y < centre.
 
